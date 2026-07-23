@@ -1,0 +1,15 @@
+# Operating-system files
+.DS_Store
+Thumbs.db
+
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+
+# Package and release artifacts
+node_modules/
+dist/
+build/
+*.crx
+*.zip

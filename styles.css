@@ -1,6 +1,6 @@
 /*
  * Floating conversation navigator for ChatGPT.
- * Default state mirrors DeepSeek-style right-side marks; hover reveals the panel.
+ * Right-edge marks reveal the outline on hover.
  */
 
 :root {

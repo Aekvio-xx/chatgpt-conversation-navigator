@@ -1,53 +1,53 @@
 {
-  "manifest_version": 3,
-  "name": "ChatGPT Navigation & AI Summary",
-  "version": "0.1",
-  "description": "ChatGPT 对话导航侧边目录，支持快速跳转和可选 AI 标题总结",
-  "permissions": [
-    "storage"
-  ],
-  "host_permissions": [
-    "https://chatgpt.com/*",
-    "https://api.deepseek.com/*"
-  ],
-  "background": {
-    "service_worker": "background.js",
-    "type": "module"
-  },
-  "content_scripts": [
-    {
-      "matches": [
-        "https://chatgpt.com/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "css": [
-        "styles.css"
-      ],
-      "run_at": "document_idle"
+    "manifest_version": 3,
+    "name": "ChatGPT Navigator",
+    "version": "0.2",
+    "description": "为 ChatGPT 对话生成右侧目录，快速跳转到提问和回复",
+    "permissions": [
+        "storage"
+    ],
+    "host_permissions": [
+        "https://chatgpt.com/*",
+        "https://api.deepseek.com/*"
+    ],
+    "background": {
+        "service_worker": "background.js",
+        "type": "module"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "https://chatgpt.com/*"
+            ],
+            "js": [
+                "content.js"
+            ],
+            "css": [
+                "styles.css"
+            ],
+            "run_at": "document_idle"
+        }
+    ],
+    "action": {
+        "default_title": "ChatGPT Navigator"
+    },
+    "web_accessible_resources": [
+        {
+            "resources": [
+                "icons/rename.svg",
+                "icons/ai_sumarize.svg"
+            ],
+            "matches": [
+                "https://chatgpt.com/*"
+            ]
+        }
+    ],
+    "icons": {
+        "16": "icons/icon16.png",
+        "19": "icons/icon19.png",
+        "32": "icons/icon32.png",
+        "38": "icons/icon38.png",
+        "48": "icons/icon48.png",
+        "128": "icons/icon128.png"
     }
-  ],
-  "action": {
-    "default_title": "ChatGPT Navigation & AI Summary"
-  },
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "icons/rename.svg",
-        "icons/ai_sumarize.svg"
-      ],
-      "matches": [
-        "https://chatgpt.com/*"
-      ]
-    }
-  ],
-  "icons": {
-    "16": "icons/icon16.png",
-    "19": "icons/icon19.png",
-    "32": "icons/icon32.png",
-    "38": "icons/icon38.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
-  }
 }

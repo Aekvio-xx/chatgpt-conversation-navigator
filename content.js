@@ -1,31 +1,27 @@
 /**
- * ChatGPT Chat Navigator - ChatGPT 对话目录导航插件
- * 为 ChatGPT 对话提供目录面板，支持快速跳转到任意问答位置
+ * ChatGPT Navigator - ChatGPT 对话导航扩展
+ * 为 ChatGPT 网页对话提供右侧目录，支持跳转到提问与回复
  */
 
 (function () {
     'use strict';
 
+    if (window.location.hostname !== 'chatgpt.com') return;
+
+    const USER_MESSAGE_SELECTOR = '[data-chatgpt-search-unit-key$=":user"], [data-message-author-role="user"]';
+    const ASSISTANT_MESSAGE_SELECTOR = '[data-chatgpt-assistant-response], [data-message-author-role="assistant"]';
+
     // ============================================================
     // 配置常量
     // ============================================================
     const CONFIG = {
-        // DOM 选择器
         SELECTORS: {
-            // 消息轮次容器
-            TURN: '[data-testid^="conversation-turn-"]',
-            // 用户消息
-            USER_MESSAGE: '[data-message-author-role="user"]',
-            // 助手消息
-            ASSISTANT_MESSAGE: '[data-message-author-role="assistant"]',
-            // 滚动容器
-            SCROLL_CONTAINER: '[data-scroll-root]',
-            // 消息内容 - 用户
+            TURN: `[data-testid^="conversation-turn-"], ${USER_MESSAGE_SELECTOR}, ${ASSISTANT_MESSAGE_SELECTOR}`,
+            USER_MESSAGE: USER_MESSAGE_SELECTOR,
+            ASSISTANT_MESSAGE: ASSISTANT_MESSAGE_SELECTOR,
+            SCROLL_CONTAINER: '[data-app-action-timeline-scroll], [data-scroll-root]',
             USER_CONTENT: '.whitespace-pre-wrap',
-            // 消息内容 - 助手
-            ASSISTANT_CONTENT: '.markdown.prose',
-            // 右上角按钮容器（Share 按钮所在的容器）
-            HEADER_ACTIONS: 'div.flex.gap-2',
+            ASSISTANT_CONTENT: '[data-response-body], .markdown.prose',
         },
         // 摘要最大字符数
         SUMMARY_MAX_LENGTH: 30,
@@ -111,6 +107,113 @@
         return text.substring(0, maxLength) + '...';
     }
 
+    function safeQuerySelectorAll(root, selector) {
+        if (!root || !selector) return [];
+        try {
+            return Array.from(root.querySelectorAll(selector));
+        } catch (e) {
+            console.warn('AI Chat Navigator: 选择器不可用', selector, e);
+            return [];
+        }
+    }
+
+    function safeMatches(element, selector) {
+        if (!element || !selector) return false;
+        try {
+            return element.matches(selector);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function querySelfOrDescendant(element, selector) {
+        if (!element || !selector) return null;
+        if (safeMatches(element, selector)) return element;
+        return safeQuerySelectorAll(element, selector)[0] || null;
+    }
+
+    function inferRole(element) {
+        const role = element.getAttribute('data-turn')?.toLowerCase();
+        if (role === 'user' || role === 'assistant') return role;
+
+        const message = querySelfOrDescendant(element, `${USER_MESSAGE_SELECTOR}, ${ASSISTANT_MESSAGE_SELECTOR}`);
+        if (!message) return null;
+        return safeMatches(message, USER_MESSAGE_SELECTOR) ? 'user' : 'assistant';
+    }
+
+    function getRoleElement(turn, type) {
+        const selector = type === 'user' ? CONFIG.SELECTORS.USER_MESSAGE : CONFIG.SELECTORS.ASSISTANT_MESSAGE;
+        return querySelfOrDescendant(turn, selector) || turn;
+    }
+
+    function getContentElement(turn, type) {
+        const roleElement = getRoleElement(turn, type);
+        const selector = type === 'user' ? CONFIG.SELECTORS.USER_CONTENT : CONFIG.SELECTORS.ASSISTANT_CONTENT;
+        return querySelfOrDescendant(roleElement, selector) || roleElement || turn;
+    }
+
+    function isVisibleElement(element) {
+        if (!element || !(element instanceof Element)) return false;
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    }
+
+    function getStableMessageId(element) {
+        if (!element.dataset.caAnchorId) {
+            element.dataset.caAnchorId = generateId();
+        }
+        return (
+            element.getAttribute('data-testid') ||
+            element.getAttribute('data-test-id') ||
+            element.getAttribute('data-message-id') ||
+            element.getAttribute('data-chatgpt-search-unit-key') ||
+            element.id ||
+            element.dataset.caAnchorId
+        );
+    }
+
+    function isScrollableElement(element) {
+        if (!element || !(element instanceof Element)) return false;
+        const style = window.getComputedStyle(element);
+        const canScroll = /(auto|scroll|overlay)/.test(style.overflowY);
+        return canScroll && element.scrollHeight > element.clientHeight + 16;
+    }
+
+    function findScrollContainer() {
+        const configured = safeQuerySelectorAll(document, CONFIG.SELECTORS.SCROLL_CONTAINER);
+        const configuredScrollable = configured.find(isScrollableElement);
+        if (configuredScrollable) return configuredScrollable;
+
+        const likelyScrollable = safeQuerySelectorAll(document, 'main, [role="main"], [class*="conversation"], [class*="chat"], [class*="scroll"], [class*="overflow"]')
+            .find(isScrollableElement);
+        return likelyScrollable || window;
+    }
+
+    function getScrollTop(scrollContainer) {
+        return scrollContainer === window
+            ? (window.scrollY || document.documentElement.scrollTop || 0)
+            : scrollContainer.scrollTop;
+    }
+
+    function setScrollTop(scrollContainer, value) {
+        if (scrollContainer === window) {
+            window.scrollTo(0, value);
+        } else {
+            scrollContainer.scrollTop = value;
+        }
+    }
+
+    function getScrollPaddingTop(scrollContainer) {
+        const styleTarget = scrollContainer === window ? document.documentElement : scrollContainer;
+        const style = window.getComputedStyle(styleTarget);
+        const scrollPadding = parseFloat(style.scrollPaddingTop) || 0;
+        if (styleTarget.hasAttribute('data-app-action-timeline-scroll')) {
+            // 新版 ChatGPT 通过容器内边距为聊天标题栏留出空间。
+            return Math.max(scrollPadding, parseFloat(style.paddingTop) || 0);
+        }
+        return scrollPadding;
+    }
+
     // ============================================================
     // 文本预处理器
     // ============================================================
@@ -140,13 +243,16 @@
          * 从用户轮次 DOM 元素中提取对话对（用户提问 + AI 回答）
          */
         extractConversationPair(userTurnElement) {
-            const userContent = userTurnElement.querySelector(CONFIG.SELECTORS.USER_CONTENT);
+            const userContent = getContentElement(userTurnElement, 'user');
             const userText = userContent?.textContent?.trim() || '';
 
             let assistantText = '';
-            const nextTurn = userTurnElement.nextElementSibling;
-            if (nextTurn && nextTurn.matches(CONFIG.SELECTORS.TURN)) {
-                const assistantContent = nextTurn.querySelector(CONFIG.SELECTORS.ASSISTANT_CONTENT);
+            let nextTurn = userTurnElement.nextElementSibling;
+            while (nextTurn && !inferRole(nextTurn)) {
+                nextTurn = nextTurn.nextElementSibling;
+            }
+            if (nextTurn && inferRole(nextTurn) === 'assistant') {
+                const assistantContent = getContentElement(nextTurn, 'assistant');
                 assistantText = assistantContent?.textContent?.trim() || '';
             }
 
@@ -169,7 +275,7 @@
             const processedUser = uReducer(userText);
             const processedAssistant = aReducer(assistantText);
 
-            return `User's Prompt:\n${processedUser}\nChatGPT's Answer:\n${processedAssistant}`;
+            return `User's Prompt:\n${processedUser}\nAI's Answer:\n${processedAssistant}`;
         },
     };
 
@@ -222,37 +328,25 @@
          * 每个目录项对应一个可滚动的用户或 AI 消息节点
          */
         scan() {
-            const turns = document.querySelectorAll(CONFIG.SELECTORS.TURN);
+            const turns = safeQuerySelectorAll(document, CONFIG.SELECTORS.TURN);
             const newItems = [];
-            let messageIndex = 0;
 
-            for (let i = 0; i < turns.length; i++) {
-                const turn = turns[i];
-                const dataTurn = turn.getAttribute('data-turn');
-                const userMessage = turn.querySelector(CONFIG.SELECTORS.USER_MESSAGE);
-                const assistantMessage = turn.querySelector(CONFIG.SELECTORS.ASSISTANT_MESSAGE);
-                const isUser = dataTurn === 'user' || !!userMessage;
-                const isAssistant = dataTurn === 'assistant' || !!assistantMessage;
+            for (const turn of turns) {
+                if (turn.closest('#chatanchor-panel')) continue;
 
-                if (!isUser && !isAssistant) continue;
+                const type = inferRole(turn);
+                if (!type || newItems.some((item) => item.type === type && item.element.contains(turn))) continue;
 
-                messageIndex++;
-                if (!turn.dataset.caAnchorId) {
-                    turn.dataset.caAnchorId = generateId();
-                }
-                const type = isUser ? 'user' : 'assistant';
-                const turnId = turn.getAttribute('data-testid') || turn.dataset.caAnchorId;
+                const contentElement = getContentElement(turn, type);
+                if (!isVisibleElement(contentElement)) continue;
 
-                // 提取消息摘要和完整内容
-                const contentElement = isUser
-                    ? (userMessage?.querySelector(CONFIG.SELECTORS.USER_CONTENT) || turn.querySelector(CONFIG.SELECTORS.USER_CONTENT) || userMessage || turn)
-                    : (assistantMessage?.querySelector(CONFIG.SELECTORS.ASSISTANT_CONTENT) || turn.querySelector(CONFIG.SELECTORS.ASSISTANT_CONTENT) || assistantMessage || turn);
-                const summary = extractSummary(contentElement) || (type === 'user' ? 'User message' : 'AI message');
+                const summary = extractSummary(contentElement);
+                if (!summary) continue;
                 const fullText = extractFullText(contentElement);
 
                 newItems.push({
-                    id: turnId,
-                    index: messageIndex,
+                    id: getStableMessageId(turn),
+                    index: newItems.length + 1,
                     type,
                     summary,
                     fullText,
@@ -302,7 +396,7 @@
             this.scrollTargetId = null;    // 目标目录项 ID
             this.scrollEndTimer = null;    // 滚动结束检测计时器
             this.boundScrollEndHandler = null; // 滚动结束处理函数引用
-            this.jumpTargetId = null;      // 跳转目标 ID（小绿点指示）
+            this.jumpTargetId = null;      // 跳转目标 ID
             this.tooltip = null;           // Tooltip 元素
             this.tooltipTimer = null;      // Tooltip 延迟计时器
             this.customNames = {};         // 自定义名称缓存
@@ -322,9 +416,9 @@
          * 获取当前对话 ID
          */
         getConversationId() {
-            // 从 URL 提取对话 ID，如 /c/abc123
-            const match = window.location.pathname.match(/\/c\/([a-zA-Z0-9-]+)/);
-            return match ? match[1] : 'default';
+            const path = window.location.pathname;
+            const routeId = path.match(/\/c\/([a-zA-Z0-9-]+)/)?.[1] || `${path}${window.location.search}`;
+            return `chatgpt:${routeId}`;
         }
 
         getDefaultAiSettings() {
@@ -346,7 +440,7 @@
                 this.updateAiSettingsUI();
                 this.render();
             } catch (e) {
-                console.warn('ChatGPT Chat Navigator: 加载 AI 设置失败', e);
+                console.warn('AI Chat Navigator: 加载 AI 设置失败', e);
                 this.aiSettings = this.getDefaultAiSettings();
             }
         }
@@ -366,7 +460,7 @@
                 this.render();
                 this.setSettingsStatus('AI 设置已保存');
             } catch (e) {
-                console.warn('ChatGPT Chat Navigator: 保存 AI 设置失败', e);
+                console.warn('AI Chat Navigator: 保存 AI 设置失败', e);
                 this.setSettingsStatus('AI 设置保存失败', true);
             }
         }
@@ -401,7 +495,7 @@
                 this.customNames = allRenames[this.conversationId] || {};
                 this.render(); // 加载完成后更新 UI
             } catch (e) {
-                console.warn('ChatGPT Chat Navigator: 加载自定义名称失败', e);
+                console.warn('AI Chat Navigator: 加载自定义名称失败', e);
                 this.customNames = {};
             }
         }
@@ -429,7 +523,7 @@
 
                 await chrome.storage.local.set({ [CONFIG.STORAGE_KEY]: allRenames });
             } catch (e) {
-                console.warn('ChatGPT Chat Navigator: 保存自定义名称失败', e);
+                console.warn('AI Chat Navigator: 保存自定义名称失败', e);
             }
         }
 
@@ -481,7 +575,7 @@
         }
 
         /**
-         * 将展开按钮插入到 ChatGPT 右上角
+         * 移除旧版展开按钮
          */
         insertExpandButton() {
             const oldButton = document.getElementById('chatanchor-expand-btn');
@@ -491,7 +585,7 @@
         }
 
         /**
-         * 将面板插入到 ChatGPT 页面布局中（侧边栏模式）
+         * 将面板插入到当前聊天页面
          * 找到主内容区的 flex 容器，将面板作为其最后一个子元素插入，
          * 利用 flex 布局自动压缩主内容区宽度
          */
@@ -546,7 +640,7 @@
                 try {
                     localStorage.setItem(CONFIG.PANEL_WIDTH_STORAGE_KEY, String(nextWidth));
                 } catch (e) {
-                    console.warn('ChatGPT Chat Navigator: 无法保存面板宽度', e);
+                console.warn('AI Chat Navigator: 无法保存面板宽度', e);
                 }
             }
         }
@@ -556,7 +650,7 @@
                 const storedWidth = parseInt(localStorage.getItem(CONFIG.PANEL_WIDTH_STORAGE_KEY), 10);
                 this.setPanelWidth(Number.isFinite(storedWidth) ? storedWidth : CONFIG.PANEL_WIDTH);
             } catch (e) {
-                console.warn('ChatGPT Chat Navigator: 无法恢复面板宽度', e);
+                console.warn('AI Chat Navigator: 无法恢复面板宽度', e);
                 this.setPanelWidth(CONFIG.PANEL_WIDTH);
             }
         }
@@ -686,7 +780,7 @@
             // 检查 AI 可用性
             const available = await AISummarizerService.isAvailable();
             if (!available) {
-                console.warn('ChatGPT Chat Navigator: Summarizer API 不可用，请确保使用支持内置 AI 的 Chrome 浏览器');
+                console.warn('AI Chat Navigator: Summarizer API 不可用，请确保使用支持内置 AI 的 Chrome 浏览器');
                 return;
             }
 
@@ -727,7 +821,7 @@
                     await this.saveCustomName(itemId, newName);
                 }
             } catch (e) {
-                console.warn('ChatGPT Chat Navigator: AI 摘要失败', e);
+                console.warn('AI Chat Navigator: AI 摘要失败', e);
                 this.setSettingsStatus(e.message || 'AI 摘要失败', true);
             } finally {
                 // 清除摘要状态并更新 UI
@@ -865,7 +959,7 @@
             // 检查对话 ID 是否变更（处理路由切换）
             const currentConvId = this.getConversationId();
             if (this.conversationId !== currentConvId) {
-                // console.log(`ChatGPT Chat Navigator: 对话切换 ${this.conversationId} -> ${currentConvId}`);
+                // console.log(`AI Chat Navigator: 对话切换 ${this.conversationId} -> ${currentConvId}`);
                 this.conversationId = currentConvId;
                 this.loadCustomNames();
             }
@@ -895,18 +989,11 @@
             this.scrollTargetId = id;
             this.scrollTargetElement = item.element;
 
-            // 立即设置跳转目标指示器（小绿点）
+            // 立即设置跳转目标指示器
             this.jumpTargetId = id;
             this.updateJumpIndicator(id);
 
-            // 获取滚动容器
-            const scrollContainer = document.querySelector(CONFIG.SELECTORS.SCROLL_CONTAINER);
-            if (!scrollContainer) {
-                this.isScrolling = false;
-                this.scrollTargetId = null;
-                this.jumpTargetId = null;
-                return;
-            }
+            const scrollContainer = findScrollContainer();
 
             // 取消之前的滚动动画
             if (this.scrollAnimationId) {
@@ -924,18 +1011,16 @@
         animateScrollToElement(targetElement, scrollContainer) {
             const duration = 500; // 动画持续时间（毫秒）
             const startTime = performance.now();
-            const startScrollTop = scrollContainer.scrollTop;
+            const startScrollTop = getScrollTop(scrollContainer);
 
             // 计算目标位置
-            const containerRect = scrollContainer.getBoundingClientRect();
-            // 获取滚动容器的 scroll-padding-top（ChatGPT 用这个设置头部偏移）
-            const containerStyle = window.getComputedStyle(scrollContainer);
-            const scrollPaddingTop = parseFloat(containerStyle.scrollPaddingTop) || 0;
+            const containerTop = scrollContainer === window ? 0 : scrollContainer.getBoundingClientRect().top;
+            const scrollPaddingTop = getScrollPaddingTop(scrollContainer);
 
             const getTargetScrollTop = () => {
                 const elementRect = targetElement.getBoundingClientRect();
                 // 目标：让元素顶部对齐到 scroll-padding-top 的位置
-                return scrollContainer.scrollTop + elementRect.top - containerRect.top - scrollPaddingTop + 20;
+                return getScrollTop(scrollContainer) + elementRect.top - containerTop - scrollPaddingTop;
             };
 
             // 缓动函数：easeOutCubic，使滚动更自然
@@ -953,7 +1038,7 @@
                 // 使用动态目标位置，而不是固定的初始目标位置
                 const newScrollTop = startScrollTop + (currentTargetScrollTop - startScrollTop) * easedProgress;
 
-                scrollContainer.scrollTop = newScrollTop;
+                setScrollTop(scrollContainer, newScrollTop);
 
                 if (progress < 1) {
                     // 继续动画
@@ -961,7 +1046,7 @@
                 } else {
                     // 动画结束，进行最终精确定位
                     const finalTargetScrollTop = getTargetScrollTop();
-                    scrollContainer.scrollTop = finalTargetScrollTop;
+                    setScrollTop(scrollContainer, finalTargetScrollTop);
 
                     // 清理动画 ID
                     this.scrollAnimationId = null;
@@ -992,6 +1077,7 @@
 
             // 重置滚动状态
             this.isScrolling = false;
+            this.refresh();
         }
 
         /**
@@ -1064,7 +1150,7 @@
         }
 
         /**
-         * 更新跳转目标指示器（小绿点）
+         * 更新跳转目标指示器
          */
         updateJumpIndicator(activeId) {
             this.updateActiveItemUI(activeId);
@@ -1110,7 +1196,7 @@
             try {
                 localStorage.setItem('chatanchor-collapsed', JSON.stringify(this.isCollapsed));
             } catch (e) {
-                console.warn('ChatGPT Chat Navigator: 无法保存状态', e);
+                console.warn('AI Chat Navigator: 无法保存状态', e);
             }
         }
 
@@ -1128,7 +1214,7 @@
                     }
                 }
             } catch (e) {
-                console.warn('ChatGPT Chat Navigator: 无法恢复状态', e);
+                console.warn('AI Chat Navigator: 无法恢复状态', e);
             }
         }
 
@@ -1142,24 +1228,33 @@
             const items = this.tocManager.getItems();
             if (items.length === 0) return;
 
-            // 找到当前视口中最靠近顶部的消息
+            // 用视口上方约 1/3 处作为当前位置参考线，适配 window 与内部容器滚动。
             let activeItem = null;
-            const viewportTop = window.scrollY || document.documentElement.scrollTop;
-            const offset = 150; // 偏移量，考虑 header
+            let nearestItem = null;
+            let nearestDistance = Number.POSITIVE_INFINITY;
+            const activationLine = Math.min(Math.max(window.innerHeight * 0.32, 120), 260);
 
             for (const item of items) {
                 if (!item.element) continue;
                 const rect = item.element.getBoundingClientRect();
-                // 如果元素顶部在视口上方或刚进入视口
-                if (rect.top <= offset) {
+                if (rect.bottom < 0 || rect.top > window.innerHeight) {
+                    continue;
+                }
+
+                const distance = Math.abs(rect.top - activationLine);
+                if (distance < nearestDistance) {
+                    nearestDistance = distance;
+                    nearestItem = item;
+                }
+
+                if (rect.top <= activationLine) {
                     activeItem = item;
-                } else {
-                    break;
                 }
             }
 
-            if (activeItem && activeItem.id !== this.tocManager.getActiveItemId()) {
-                this.tocManager.setActiveItem(activeItem.id);
+            const nextActiveItem = activeItem || nearestItem;
+            if (nextActiveItem && nextActiveItem.id !== this.tocManager.getActiveItemId()) {
+                this.tocManager.setActiveItem(nextActiveItem.id);
                 this.render();
 
                 // 滚动目录列表使活跃项可见
@@ -1183,12 +1278,14 @@
     // ============================================================
     // 主程序
     // ============================================================
-    class ChatGPTChatNavigator {
+    class ChatGPTNavigator {
         constructor() {
             this.tocManager = new TocManager();
             this.tocPanel = new TocPanel(this.tocManager);
             this.observer = null;
             this.scrollHandler = null;
+            this.scrollTarget = null;
+            this.boundScrollTarget = null;
         }
 
         /**
@@ -1207,7 +1304,7 @@
          * 设置
          */
         async setup() {
-            // 延迟执行以确保 ChatGPT 页面完全加载
+            // 延迟执行以确保聊天页面完全加载
             setTimeout(async () => {
                 this.tocPanel.create();
                 await this.tocPanel.loadCustomNames();
@@ -1215,7 +1312,7 @@
                 this.tocPanel.refresh();
                 this.setupObserver();
                 this.setupScrollListener();
-                console.log('ChatGPT Chat Navigator: 初始化完成');
+                console.log('ChatGPT Navigator 初始化完成');
             }, 1000);
         }
 
@@ -1241,17 +1338,32 @@
          * 设置滚动监听
          */
         setupScrollListener() {
-            // 尝试找到滚动容器
-            const scrollContainer =
-                document.querySelector(CONFIG.SELECTORS.SCROLL_CONTAINER) || window;
+            if (!this.scrollHandler) {
+                this.scrollHandler = throttle(() => {
+                    this.tocPanel.updateActiveByScroll();
+                    this.bindCurrentScrollContainer();
+                }, CONFIG.THROTTLE_DELAY);
 
-            this.scrollHandler = throttle(() => {
-                this.tocPanel.updateActiveByScroll();
-            }, CONFIG.THROTTLE_DELAY);
-
-            if (scrollContainer === window) {
                 window.addEventListener('scroll', this.scrollHandler, { passive: true });
-            } else {
+                document.addEventListener('scroll', this.scrollHandler, { passive: true, capture: true });
+            }
+
+            this.bindCurrentScrollContainer();
+            this.tocPanel.updateActiveByScroll();
+        }
+
+        bindCurrentScrollContainer() {
+            const scrollContainer = findScrollContainer();
+            if (scrollContainer === this.boundScrollTarget) return;
+
+            if (this.boundScrollTarget && this.boundScrollTarget !== window) {
+                this.boundScrollTarget.removeEventListener('scroll', this.scrollHandler);
+            }
+
+            this.boundScrollTarget = scrollContainer;
+            this.scrollTarget = scrollContainer;
+
+            if (scrollContainer !== window) {
                 scrollContainer.addEventListener('scroll', this.scrollHandler, { passive: true });
             }
         }
@@ -1265,6 +1377,10 @@
             }
             if (this.scrollHandler) {
                 window.removeEventListener('scroll', this.scrollHandler);
+                document.removeEventListener('scroll', this.scrollHandler, { capture: true });
+                if (this.boundScrollTarget && this.boundScrollTarget !== window) {
+                    this.boundScrollTarget.removeEventListener('scroll', this.scrollHandler);
+                }
             }
         }
     }
@@ -1272,6 +1388,6 @@
     // ============================================================
     // 启动
     // ============================================================
-    const app = new ChatGPTChatNavigator();
+    const app = new ChatGPTNavigator();
     app.init();
 })();

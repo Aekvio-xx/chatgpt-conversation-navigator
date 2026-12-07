@@ -1,54 +1,52 @@
-# ChatGPT Conversation Navigator
+# ChatGPT Navigator
 
-一个面向 Chrome 和 Edge 的浏览器扩展，为 ChatGPT 对话页面添加可调整大小的右侧导航面板，帮助你在长对话中快速回到先前的问题与回答。
+一个面向 Chrome 和 Edge 的浏览器扩展，为 `chatgpt.com` 的对话添加右侧目录，方便你在长对话里快速找到之前的提问和回复。
 
-> 本项目是独立的第三方扩展，与 OpenAI、ChatGPT 或 DeepSeek 没有隶属或授权关系。
+本项目由第三方独立维护。
 
 ## 功能
 
-- 从当前 `chatgpt.com` 对话页面生成提问目录。
-- 点击目录项即可跳转到相应的问答位置。
-- 支持搜索、重命名目录项与调整面板宽度。
-- 本地保存自定义标题、面板宽度和折叠状态。
-- 可选的 AI 标题总结：为单个问答生成简短标题。
+- **对话目录**。按对话顺序列出页面已加载的提问和回复，每条显示消息开头的文字预览。长回复和内容相同的多次提问都各有独立条目。
+- **快速跳转**。鼠标悬停在页面右侧的导航刻度上即可展开目录。点击刻度或目录条目，可以跳转到对应消息。
+- **滚动高亮**。滚动对话时，扩展会高亮当前位置对应的导航刻度和目录条目。
+- **自动更新**。在同一标签页切换对话，或 ChatGPT 加载更多消息时，目录会随页面更新。
 
 ## 安装
 
-1. 下载或克隆本仓库。
-2. 在 Edge 打开 `edge://extensions/`，或在 Chrome 打开 `chrome://extensions/`。
+1. 下载并解压本仓库，或使用 Git 克隆仓库。
+2. 在 Chrome 中打开 `chrome://extensions/`，或在 Edge 中打开 `edge://extensions/`。
 3. 开启“开发者模式”。
 4. 点击“加载已解压的扩展程序”，选择包含 `manifest.json` 的项目根目录。
-5. 打开或刷新 `https://chatgpt.com`。
+5. 打开 [ChatGPT](https://chatgpt.com/)，进入一条已有消息的对话。对话页已经打开时，刷新页面即可。
+
+浏览器会从所选目录加载扩展，请将该目录保留在原位置。
 
 ## 使用
 
-- 点击右侧目录项可跳转到对应问答。
-- 在搜索框中筛选目录项。
-- 将鼠标悬停在目录项上，可修改其显示标题。
-- 拖动面板左侧边缘可调整宽度。
-- 点击面板标题栏中的按钮可隐藏面板；可通过 ChatGPT 顶部工具栏中的按钮再次显示。
+进入对话后，页面右侧会出现一列导航刻度。把鼠标移到刻度上即可展开目录，再点击想回看的提问或回复。也可以直接点击刻度跳转。
 
-## 可选的 AI 标题总结与隐私
+目录以 ChatGPT 当前加载到页面的消息为准。浏览长对话时，向上滚动加载更早的消息，目录也会随之补充。
 
-AI 标题总结默认关闭，且不会附带任何 API Key。
+## 隐私
 
-启用此功能时，你需要自行输入 DeepSeek API Key。该 Key 和相关设置仅保存于浏览器本地存储。只有在你手动触发某个条目的 AI 总结时，扩展才会将该条目对应的问答文本发送至 DeepSeek 的 API；未启用或未手动触发时，不会发送对话内容。
-
-使用前请自行确认 DeepSeek 的服务条款与隐私政策，并避免将不应交给第三方服务处理的内容发送出去。
+目录生成、消息预览和跳转都在浏览器本地完成。扩展通过读取当前 ChatGPT 页面中已加载的消息来生成目录。
 
 ## 项目结构
 
 ```text
 .
-├─ background.js       # DeepSeek 请求与扩展后台逻辑
-├─ config.js           # DeepSeek API 地址常量
-├─ content.js          # 对话扫描、导航与界面交互
-├─ styles.css          # 面板样式
-├─ manifest.json       # Manifest V3 清单
-└─ icons/              # 扩展图标与操作图标
+├─ manifest.json        # 扩展清单、权限和页面匹配规则
+├─ content.js          # 消息识别、目录渲染和跳转
+├─ styles.css          # 导航刻度和目录样式
+├─ background.js        # 标题生成的后台逻辑
+├─ config.js           # 标题服务的 API 地址配置
+├─ icons/               # 扩展和界面图标
+└─ LICENSE              # MIT 许可证
 ```
 
 ## 开发检查
+
+在项目根目录运行以下命令，检查脚本语法和扩展清单。
 
 ```powershell
 node --check content.js
@@ -56,8 +54,8 @@ node --check background.js
 node -e "JSON.parse(require('fs').readFileSync('manifest.json', 'utf8')); console.log('manifest ok')"
 ```
 
-修改文件后，请在浏览器的扩展管理页重新加载扩展，再刷新 ChatGPT 页面。
+修改文件后，在浏览器的扩展管理页点击“重新加载”，再刷新 ChatGPT 对话页。
 
 ## 许可证
 
-本项目采用 [MIT License](LICENSE)。
+本项目采用 [MIT 许可证](LICENSE)。
